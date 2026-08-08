@@ -1,0 +1,1380 @@
+{
+  "name": "Resume Screening — Main",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "resume-submit",
+        "responseMode": "responseNode",
+        "options": {
+          "binaryPropertyName": "cv"
+        }
+      },
+      "id": "c0118845-1e86-40ff-9db7-458620b4918d",
+      "name": "Receive Resume Submission",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "webhookId": "eb2173ab-97a4-410c-a63b-7f4a173fb55d"
+    },
+    {
+      "parameters": {
+        "jsCode": "const errors = [];\nconst item = $input.first();\nconst body = item.json.body || item.json;\nconst headers = item.json.headers || {};\nconst binary = item.binary || {};\n\nconst secret = $env.WEBHOOK_SECRET;\nif (secret && headers['x-webhook-secret'] !== secret) {\n  errors.push({ field: 'auth', message: 'Invalid webhook secret' });\n}\n\nconst name = (body.candidate_name || '').trim();\nconst email = (body.candidate_email || '').trim();\nconst jobId = (body.job_id || '').trim();\n\nif (!name) errors.push({ field: 'candidate_name', message: 'Candidate name is required' });\nif (!email) errors.push({ field: 'candidate_email', message: 'Candidate email is required' });\nif (!jobId) errors.push({ field: 'job_id', message: 'Job ID is required' });\n\nconst emailRegex = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$/;\nif (email && !emailRegex.test(email)) {\n  errors.push({ field: 'candidate_email', message: 'Invalid email format' });\n}\n\nconst uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;\nif (jobId && !uuidRegex.test(jobId)) {\n  errors.push({ field: 'job_id', message: 'Job ID must be a valid UUID' });\n}\n\nconst cv = binary.cv;\nif (!cv) {\n  errors.push({ field: 'cv', message: 'CV/resume PDF is required' });\n} else {\n  const maxBytes = (parseInt($env.MAX_FILE_SIZE_MB) || 5) * 1024 * 1024;\n  if (cv.mimeType && cv.mimeType !== 'application/pdf') {\n    errors.push({ field: 'cv', message: 'Only PDF files are accepted' });\n  }\n  if (cv.fileSize && cv.fileSize > maxBytes) {\n    errors.push({ field: 'cv', message: 'File exceeds ' + ($env.MAX_FILE_SIZE_MB || 5) + 'MB limit' });\n  }\n}\n\nif (errors.length > 0) {\n  return [{ json: { valid: false, errors, error_code: 'VALIDATION_FAILED', http_status: 400 } }];\n}\n\nconst { randomUUID } = require('crypto');\nreturn [{\n  json: {\n    valid: true,\n    candidate_id: randomUUID(),\n    submission_id: randomUUID(),\n    candidate_name: name,\n    candidate_email: email,\n    job_id: jobId,\n    job_description_override: body.job_description || null,\n    file_meta: {\n      name: cv.fileName || 'resume.pdf',\n      mimeType: cv.mimeType || 'application/pdf',\n      size: cv.fileSize || 0,\n    },\n    submitted_at: new Date().toISOString(),\n  },\n  binary,\n}];"
+      },
+      "id": "f7bd4e67-4b47-4d3d-bd4d-406e77aa76ba",
+      "name": "Validate Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "b0ee7989-6e58-4c39-b239-cbb7a6e9c3ef",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "62bd394a-1579-47ed-a1a7-b6556dd4f5c2",
+      "name": "Validation Passed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const v = $('Validate Input').first().json;\nreturn [{ json: { ...v, error_code: 'VALIDATION_FAILED', http_status: 400, event_type: 'VALIDATION_ERROR' } }];"
+      },
+      "id": "5529173d-f590-4acf-80f1-3759966d6fd9",
+      "name": "Format Validation Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const v = $input.first();\nconst binary = v.binary || $('Validate Input').first().binary;\nreturn [{\n  json: {\n    candidate_id: v.json.candidate_id,\n    submission_id: v.json.submission_id,\n    candidate_name: v.json.candidate_name,\n    candidate_email: v.json.candidate_email,\n    job_id: v.json.job_id,\n    file_meta: v.json.file_meta,\n    submitted_at: v.json.submitted_at,\n  },\n  binary,\n}];"
+      },
+      "id": "3b214f17-a246-4558-afec-5903be4715e3",
+      "name": "Enrich Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "action": "hash",
+        "type": "SHA256",
+        "value": "={{ $binary.cv.data }}",
+        "dataPropertyName": "file_hash"
+      },
+      "id": "752d8e51-f1e8-4050-9d5a-90fcb5cf79db",
+      "name": "Hash Resume File",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 1,
+      "position": [
+        880,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT r.id AS resume_id, r.candidate_id, ra.id AS analysis_id, ra.analysis_status\nFROM resumes r\nJOIN candidates c ON c.id = r.candidate_id\nLEFT JOIN resume_analysis ra ON ra.resume_id = r.id\nWHERE c.email = $1 AND r.job_id = $2::uuid AND r.file_hash = $3\nLIMIT 1;",
+        "options": {
+          "queryReplacement": "={{ [$('Enrich Context').item.json.candidate_email, $('Enrich Context').item.json.job_id, $json.file_hash] }}"
+        }
+      },
+      "id": "7b38b1c5-04ee-4c07-aeee-800e9b9b0f4e",
+      "name": "Check Duplicate",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1100,
+        300
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "Supabase Postgres"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "bc4b5441-cc60-4613-91b9-e46063d27078",
+              "leftValue": "={{ $json.resume_id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "4a13a905-3c74-466b-bcb2-7d25a909de60",
+      "name": "Is Duplicate?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const dup = $('Check Duplicate').first().json;\nconst ctx = $('Enrich Context').first().json;\nreturn [{ json: { error_code: 'DUPLICATE_SUBMISSION', http_status: 409, message: 'This resume has already been submitted for this job.', existing_candidate_id: dup.candidate_id, existing_analysis_id: dup.analysis_id, candidate_id: dup.candidate_id, analysis_id: dup.analysis_id, event_type: 'DUPLICATE_SUBMISSION' } }];"
+      },
+      "id": "d3da8124-3c50-4fdd-90ee-35ce4a309bb3",
+      "name": "Format Duplicate Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT id, title, description, required_skills, preferred_skills, minimum_experience,\n  education_requirements, certification_requirements, responsibilities\nFROM jobs WHERE id = $1::uuid AND is_active = true LIMIT 1;",
+        "options": {
+          "queryReplacement": "={{ [$('Enrich Context').item.json.job_id] }}"
+        }
+      },
+      "id": "a6f30eba-9941-47d6-95fa-41afb68fbe71",
+      "name": "Get Job Description",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1540,
+        300
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "Supabase Postgres"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const jobRow = $input.first().json;\nconst ctx = $('Enrich Context').first().json;\n\nif (!jobRow || !jobRow.id) {\n  if ($env.MOCK_JOB_DATA === 'true') {\n    return [{\n      json: {\n        id: 'b0000000-0000-4000-8000-000000000001',\n        title: 'Senior UI/UX Designer',\n        description: 'Lead end-to-end product design for B2B SaaS platform.',\n        required_skills: ['Figma', 'UX Research', 'Design Systems', 'Responsive Design'],\n        preferred_skills: ['HTML', 'CSS', 'React', 'AI Product Design'],\n        minimum_experience: 5,\n        education_requirements: [\"Bachelor's degree in Design, HCI, or related field\"],\n        certification_requirements: [],\n        responsibilities: ['Lead UX research', 'Create Figma prototypes', 'Maintain design system'],\n        _mock: true,\n        ...ctx,\n      },\n    }];\n  }\n  return [{ json: { job_found: false, error_code: 'JOB_NOT_FOUND', http_status: 404, message: 'Job ID not found', candidate_id: ctx.candidate_id, job_id: ctx.job_id } }];\n}\n\nreturn [{ json: { ...ctx, ...jobRow, job_found: true } }];"
+      },
+      "id": "5ae8ef45-a67a-4a15-9211-a92b6b60b52d",
+      "name": "Merge Job Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "c1c4fc08-13cf-42ba-9e62-5a9c3b1cf4bd",
+              "leftValue": "={{ $json.job_found }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "66a2c3c9-1172-4753-b1af-b6b1d7c567e5",
+      "name": "Job Found?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: $('Merge Job Context').first().json }];"
+      },
+      "id": "30d5e779-a632-4c0f-9c69-eba6c53fbd78",
+      "name": "Format Job Not Found Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "binaryPropertyName": "cv",
+        "options": {}
+      },
+      "id": "bf92ab7c-36ba-4b4d-be47-7b684530e0ff",
+      "name": "Extract PDF Text",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        2200,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const maxChars = parseInt($env.MAX_RESUME_TEXT_CHARS) || 50000;\nconst ctx = $('Enrich Context').first().json;\nlet text = ($input.first().json.text || $input.first().json.data || $input.first().json.raw_text || '')\n  .replace(/\\0/g, '')\n  .replace(/[ \\t]+/g, ' ')\n  .replace(/\\n{3,}/g, '\\n\\n')\n  .trim();\n\nif (!text) {\n  return [{ json: { extraction_status: 'FAILED', error_code: 'EMPTY_PDF', http_status: 422, message: 'PDF contains no extractable text', candidate_id: ctx.candidate_id, job_id: ctx.job_id } }];\n}\n\nif (text.length > maxChars) {\n  text = text.substring(0, maxChars) + '\\n[TRUNCATED]';\n}\n\nconst sections = {\n  skills: /skills|competencies|technologies/i.test(text),\n  experience: /experience|employment|work history/i.test(text),\n  education: /education|academic/i.test(text),\n  certifications: /certifications|certificates|licenses/i.test(text),\n  projects: /projects|portfolio/i.test(text),\n};\n\nreturn [{\n  json: {\n    extraction_status: 'SUCCESS',\n    resume_text: text,\n    char_count: text.length,\n    sections_detected: sections,\n    candidate_id: ctx.candidate_id,\n    job_id: ctx.job_id,\n  },\n}];"
+      },
+      "id": "15192968-ff3b-45cf-859f-96020d4bda28",
+      "name": "Normalize Resume Text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2420,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "06482e39-c54c-4f5f-9dca-df007f66b4f8",
+              "leftValue": "={{ $json.extraction_status }}",
+              "rightValue": "SUCCESS",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "af776a35-61e4-4280-9adb-3ca6bb1d4292",
+      "name": "Extraction Success?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const e = $('Normalize Resume Text').first().json;\nreturn [{ json: { ...e, error_code: e.error_code || 'PDF_EXTRACTION_FAILED', http_status: 422, event_type: 'PDF_EXTRACTION_FAILED', message: e.message || 'Unable to extract text from PDF' } }];"
+      },
+      "id": "7a3ffc9f-a688-4f79-8ba2-d04de47b1722",
+      "name": "Format PDF Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2860,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const job = $('Merge Job Context').first().json;\nconst resumeText = $('Normalize Resume Text').first().json.resume_text;\n\nconst systemPrompt = [\n  'You are a resume analyst assisting recruiters. You are NOT a hiring manager and do NOT make hiring decisions.',\n  'Extract ONLY information explicitly found in the resume text.',\n  'If information is missing, use \"Not found in resume\" for strings or empty arrays for lists.',\n  'Do NOT invent experience, skills, education, or certifications.',\n  'Do NOT evaluate or infer protected characteristics (race, ethnicity, religion, gender, sexual orientation, disability, health, age, political affiliation).',\n  'Do NOT use names, photos, addresses, or irrelevant personal information as factors.',\n  'Focus only on job-relevant qualifications, skills, experience, education, certifications, and projects.',\n  'Do NOT compute scores or recommendations — extraction only.',\n  'Return ONLY valid JSON matching the required schema. No markdown fences.',\n].join(' ');\n\nconst userPrompt = [\n  '## Job Title',\n  job.title,\n  '',\n  '## Required Skills',\n  JSON.stringify(job.required_skills || []),\n  '',\n  '## Preferred Skills',\n  JSON.stringify(job.preferred_skills || []),\n  '',\n  '## Minimum Experience (years)',\n  String(job.minimum_experience || 0),\n  '',\n  '## Education Requirements',\n  JSON.stringify(job.education_requirements || []),\n  '',\n  '## Certification Requirements',\n  JSON.stringify(job.certification_requirements || []),\n  '',\n  '## Responsibilities',\n  JSON.stringify(job.responsibilities || []),\n  '',\n  '## Job Description',\n  job.description || '',\n  '',\n  '## Resume Text',\n  resumeText,\n  '',\n  'Extract matched_required_skills and missing_required_skills by comparing resume evidence to required skills.',\n  'Extract matched_preferred_skills similarly for preferred skills.',\n  'Include evidence array with claim and resume_quote for key findings.',\n].join('\\n');\n\nreturn [{ json: { systemPrompt, userPrompt, resume_text: resumeText, job } }];"
+      },
+      "id": "11ce6c53-8caa-4d5c-95b5-fc06221dbddc",
+      "name": "Prepare AI Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2860,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: $env.LLM_MODEL || 'gpt-4o-mini', temperature: 0.1, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: $json.systemPrompt }, { role: 'user', content: $json.userPrompt }] }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "48f1191e-2223-45c4-98b2-13e34083b661",
+      "name": "AI Resume Analysis",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3080,
+        300
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "",
+          "name": "OpenAI API"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst resumeText = $('Normalize Resume Text').first().json.resume_text || '';\n\nlet content = item.choices?.[0]?.message?.content\n  || item.message?.content\n  || item.text\n  || item.content\n  || '';\n\nif (typeof content === 'object') content = JSON.stringify(content);\ncontent = String(content || '').trim();\nif (content.startsWith('```')) {\n  content = content.replace(/^\\`\\`\\`(?:json)?\\n?/, '').replace(/\\n?\\`\\`\\`$/, '');\n}\n\nlet ai_analysis;\ntry {\n  ai_analysis = JSON.parse(content);\n} catch (e) {\n  return [{ json: { ai_valid: false, parse_error: e.message, raw_content: content } }];\n}\n\nconst required = [\n  'candidate_summary', 'skills', 'matched_required_skills', 'missing_required_skills',\n  'matched_preferred_skills', 'experience_years', 'relevant_experience', 'education',\n  'certifications', 'projects', 'strengths', 'gaps', 'evidence',\n];\nconst validationErrors = [];\nfor (const field of required) {\n  if (ai_analysis[field] === undefined || ai_analysis[field] === null) {\n    validationErrors.push('Missing field: ' + field);\n  }\n}\nif (typeof ai_analysis.experience_years !== 'number' || ai_analysis.experience_years < 0) {\n  validationErrors.push('experience_years must be a non-negative number');\n}\n\nconst blocklist = /\\b(race|ethnicity|religion|gender|sexual orientation|disability|age|political)\\b/i;\nif (blocklist.test(JSON.stringify(ai_analysis))) {\n  validationErrors.push('Output may contain protected-characteristic references');\n}\n\nif (validationErrors.length > 0) {\n  return [{ json: { ai_valid: false, validation_errors: validationErrors, ai_analysis } }];\n}\n\nreturn [{ json: { ai_valid: true, ai_analysis, resume_text: resumeText } }];"
+      },
+      "id": "1ba059b5-51cd-49e2-80b3-7f97ef77479e",
+      "name": "Parse AI Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3300,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "6b0675c5-3ffa-41fe-bb00-9a389a5d8da7",
+              "leftValue": "={{ $json.ai_valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "47cd3321-664a-49aa-8ff7-72b320b13531",
+      "name": "AI Output Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        3520,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const p = $('Parse AI Response').first().json;\nconst ctx = $('Enrich Context').first().json;\nreturn [{ json: { error_code: 'AI_VALIDATION_FAILED', http_status: 500, message: 'Analysis could not be completed', candidate_id: ctx.candidate_id, job_id: ctx.job_id, event_type: 'AI_VALIDATION_FAILED', details: p.validation_errors || p.parse_error } }];"
+      },
+      "id": "4b9b5792-e333-459e-8fc2-438faec9414b",
+      "name": "Format AI Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3740,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT scoring_weights, scoring_thresholds, recruiter_email, notify_strong_match, notify_maybe, notify_reject FROM recruiter_settings LIMIT 1;",
+        "options": {}
+      },
+      "id": "b84aa69d-6362-43c7-a9ba-478de6e201f3",
+      "name": "Load Scoring Config",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        3740,
+        300
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "Supabase Postgres"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const analysis = $('Parse AI Response').first().json.ai_analysis;\nconst job = $('Merge Job Context').first().json;\n\nlet weights, thresholds;\ntry {\n  const settings = $('Load Scoring Config').first()?.json;\n  weights = settings?.scoring_weights || JSON.parse($env.SCORING_WEIGHTS || '{\"required_skills\":40,\"experience\":25,\"preferred_skills\":15,\"education_certifications\":10,\"projects\":10}');\n  thresholds = settings?.scoring_thresholds || JSON.parse($env.SCORING_THRESHOLDS || '{\"strong_match\":80,\"maybe\":60}');\n} catch (e) {\n  weights = { required_skills: 40, experience: 25, preferred_skills: 15, education_certifications: 10, projects: 10 };\n  thresholds = { strong_match: 80, maybe: 60 };\n}\n\nconst required = job.required_skills || [];\nconst preferred = job.preferred_skills || [];\nconst minExp = job.minimum_experience || 0;\nconst matchedReq = analysis.matched_required_skills || [];\nconst matchedPref = analysis.matched_preferred_skills || [];\nconst expYears = analysis.experience_years || 0;\n\nconst reqScore = required.length === 0\n  ? weights.required_skills\n  : Math.round((matchedReq.length / required.length) * weights.required_skills);\n\nlet expScore = 0;\nif (expYears >= minExp) expScore = weights.experience;\nelse if (minExp > 0) expScore = Math.round((expYears / minExp) * weights.experience);\n\nconst prefScore = preferred.length === 0\n  ? weights.preferred_skills\n  : Math.round((matchedPref.length / preferred.length) * weights.preferred_skills);\n\nlet eduScore = 0;\nconst eduReqs = job.education_requirements || [];\nconst certReqs = job.certification_requirements || [];\nconst hasEdu = (analysis.education || []).length > 0;\nconst hasCerts = (analysis.certifications || []).length > 0;\nif (eduReqs.length === 0 && certReqs.length === 0) {\n  eduScore = weights.education_certifications;\n} else {\n  if (hasEdu) eduScore += Math.round(weights.education_certifications * 0.6);\n  if (hasCerts || certReqs.length === 0) eduScore += Math.round(weights.education_certifications * 0.4);\n  eduScore = Math.min(eduScore, weights.education_certifications);\n}\n\nconst projectCount = (analysis.projects || []).length;\nlet projScore = 0;\nif (projectCount === 1) projScore = Math.round(weights.projects * 0.4);\nelse if (projectCount === 2) projScore = Math.round(weights.projects * 0.7);\nelse if (projectCount >= 3) projScore = weights.projects;\n\nconst score_breakdown = {\n  required_skills: reqScore,\n  experience: expScore,\n  preferred_skills: prefScore,\n  education_certifications: eduScore,\n  projects: projScore,\n};\n\nconst match_score = Object.values(score_breakdown).reduce((a, b) => a + b, 0);\n\nlet recommendation;\nif (match_score >= thresholds.strong_match) recommendation = 'STRONG_MATCH';\nelse if (match_score >= thresholds.maybe) recommendation = 'MAYBE';\nelse recommendation = 'REJECT';\n\nconst score_explanation = [\n  'Required skills: ' + matchedReq.length + '/' + required.length + ' matched (' + reqScore + '/' + weights.required_skills + ' pts).',\n  'Experience: ' + expYears + ' years vs ' + minExp + ' minimum (' + expScore + '/' + weights.experience + ' pts).',\n  'Preferred skills: ' + matchedPref.length + '/' + preferred.length + ' matched (' + prefScore + '/' + weights.preferred_skills + ' pts).',\n  'Education/certifications: ' + eduScore + '/' + weights.education_certifications + ' pts.',\n  'Projects: ' + projectCount + ' found (' + projScore + '/' + weights.projects + ' pts).',\n  'Total: ' + match_score + '/100. AI recommendation: ' + recommendation + '. Human review required.',\n].join(' ');\n\nreturn [{ json: { match_score, score_breakdown, score_explanation, recommendation, scoring_weights: weights, ai_analysis: analysis } }];"
+      },
+      "id": "9bb03dda-eda0-41bf-ba45-c0567fb4d952",
+      "name": "Calculate Score",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3960,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH existing AS (\n  SELECT id FROM candidates WHERE email = $3 LIMIT 1\n),\nchosen AS (\n  SELECT COALESCE((SELECT id FROM existing), $1::uuid) AS id\n),\nupsert AS (\n  INSERT INTO candidates (id, name, email)\n  SELECT chosen.id, $2, $3 FROM chosen\n  ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, updated_at = now()\n  RETURNING id, name, email\n)\nSELECT * FROM upsert;",
+        "options": {
+          "queryReplacement": "={{ [$('Enrich Context').item.json.candidate_id, $('Enrich Context').item.json.candidate_name, $('Enrich Context').item.json.candidate_email] }}"
+        }
+      },
+      "id": "fe9af76a-d59b-431a-b23f-a10420b2384f",
+      "name": "Find or Create Candidate",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        4180,
+        300
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "Supabase Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const candidate = $('Find or Create Candidate').first().json;\nconst binary = $('Enrich Context').first().binary || $('Validate Input').first().binary;\nreturn [{ json: candidate, binary }];"
+      },
+      "id": "1084a966-e21a-4780-94c0-4419d73d3511",
+      "name": "Attach PDF Binary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4290,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SUPABASE_URL + '/storage/v1/object/resumes/' + $('Enrich Context').item.json.job_id + '/' + $('Find or Create Candidate').item.json.id + '/' + $('Enrich Context').item.json.file_meta.name }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/pdf"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "binaryData",
+        "inputDataFieldName": "cv",
+        "options": {}
+      },
+      "id": "f0f2ab34-cb99-4e05-bf01-169ff8927d41",
+      "name": "Upload PDF to Storage",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4400,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Supabase Service Role"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "601c069e-6e18-4538-8d11-d2391970dbf8",
+              "name": "storage_path",
+              "value": "={{ 'resumes/' + $('Enrich Context').item.json.job_id + '/' + $('Find or Create Candidate').item.json.id + '/' + $('Enrich Context').item.json.file_meta.name }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true
+      },
+      "id": "733223d1-863e-4384-844c-7b8aa9309759",
+      "name": "Set Storage Path",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        4620,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO resumes (candidate_id, job_id, file_name, file_type, file_size, file_hash, storage_path)\nVALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7)\nRETURNING id, uploaded_at;",
+        "options": {
+          "queryReplacement": "={{ [$('Find or Create Candidate').item.json.id, $('Enrich Context').item.json.job_id, $('Enrich Context').item.json.file_meta.name, 'application/pdf', $('Enrich Context').item.json.file_meta.size, $('Hash Resume File').item.json.file_hash, $json.storage_path] }}"
+        }
+      },
+      "id": "9b271566-ad70-4a37-bb74-886adbed3c92",
+      "name": "Insert Resume",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        4840,
+        300
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "Supabase Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO resume_analysis (\n  candidate_id, job_id, resume_id, candidate_summary, skills,\n  matched_required_skills, missing_required_skills, matched_preferred_skills,\n  experience_years, relevant_experience, education, certifications,\n  projects, strengths, gaps, evidence,\n  ai_recommendation, recruiter_decision, review_status, analysis_status\n) VALUES (\n  $1::uuid, $2::uuid, $3::uuid, $4, $5::jsonb,\n  $6::jsonb, $7::jsonb, $8::jsonb,\n  $9, $10::jsonb, $11::jsonb, $12::jsonb,\n  $13::jsonb, $14::jsonb, $15::jsonb, $16::jsonb,\n  $17::ai_recommendation, 'PENDING', 'HUMAN_REVIEW_PENDING', 'COMPLETED'\n) RETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [\n  $('Find or Create Candidate').item.json.id,\n  $('Enrich Context').item.json.job_id,\n  $('Insert Resume').item.json.id,\n  $('Calculate Score').item.json.ai_analysis.candidate_summary,\n  JSON.stringify($('Calculate Score').item.json.ai_analysis.skills || []),\n  JSON.stringify($('Calculate Score').item.json.ai_analysis.matched_required_skills || []),\n  JSON.stringify($('Calculate Score').item.json.ai_analysis.missing_required_skills || []),\n  JSON.stringify($('Calculate Score').item.json.ai_analysis.matched_preferred_skills || []),\n  $('Calculate Score').item.json.ai_analysis.experience_years,\n  JSON.stringify($('Calculate Score').item.json.ai_analysis.relevant_experience || []),\n  JSON.stringify($('Calculate Score').item.json.ai_analysis.education || []),\n  JSON.stringify($('Calculate Score').item.json.ai_analysis.certifications || []),\n  JSON.stringify($('Calculate Score').item.json.ai_analysis.projects || []),\n  JSON.stringify($('Calculate Score').item.json.ai_analysis.strengths || []),\n  JSON.stringify($('Calculate Score').item.json.ai_analysis.gaps || []),\n  JSON.stringify($('Calculate Score').item.json.ai_analysis.evidence || []),\n  $('Calculate Score').item.json.recommendation\n] }}"
+        }
+      },
+      "id": "41eb0962-27c2-4db6-b92d-4e1a4b5cdea8",
+      "name": "Insert Analysis",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        5060,
+        300
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "Supabase Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO candidate_scores (analysis_id, match_score, score_breakdown, score_explanation, scoring_weights)\nVALUES ($1::uuid, $2, $3::jsonb, $4, $5::jsonb) RETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [\n  $('Insert Analysis').item.json.id,\n  $('Calculate Score').item.json.match_score,\n  JSON.stringify($('Calculate Score').item.json.score_breakdown),\n  $('Calculate Score').item.json.score_explanation,\n  JSON.stringify($('Calculate Score').item.json.scoring_weights)\n] }}"
+        }
+      },
+      "id": "9171db77-c2cd-4af3-87c9-d0b1479d04ae",
+      "name": "Insert Score",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        5280,
+        300
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "Supabase Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO screening_events (candidate_id, job_id, analysis_id, event_type, severity, message, metadata)\nVALUES ($1::uuid, $2::uuid, $3::uuid, 'ANALYSIS_COMPLETED', 'INFO', 'Resume analysis completed successfully', $4::jsonb);",
+        "options": {
+          "queryReplacement": "={{ [\n  $('Find or Create Candidate').item.json.id,\n  $('Enrich Context').item.json.job_id,\n  $('Insert Analysis').item.json.id,\n  JSON.stringify({ match_score: $('Calculate Score').item.json.match_score, recommendation: $('Calculate Score').item.json.recommendation, job_title: $('Merge Job Context').item.json.title })\n] }}"
+        }
+      },
+      "id": "baa190aa-477c-4ea3-b380-b7b1ab334f7c",
+      "name": "Log Event Completed",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        5500,
+        300
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "Supabase Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT recruiter_email, notify_strong_match, notify_maybe, notify_reject FROM recruiter_settings LIMIT 1;",
+        "options": {}
+      },
+      "id": "51599a15-bb53-4371-b924-8fde89e5c8bb",
+      "name": "Load Notification Settings",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        5720,
+        300
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "Supabase Postgres"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const score = $('Calculate Score').first().json;\nconst ctx = $('Enrich Context').first().json;\nconst job = $('Merge Job Context').first().json;\nconst analysisId = $('Insert Analysis').first().json.id;\nconst settings = $('Load Notification Settings').first().json;\nconst ai = score.ai_analysis;\n\nconst rec = score.recommendation;\nlet shouldNotify = false;\nif (rec === 'STRONG_MATCH') shouldNotify = settings.notify_strong_match !== false;\nif (rec === 'MAYBE') shouldNotify = settings.notify_maybe !== false;\nif (rec === 'REJECT') shouldNotify = settings.notify_reject === true;\n\nif ($env.WORKFLOW_TEST_MODE === 'true') {\n  return [{ json: { email_sent: false, reason: 'test_mode', shouldNotify } }];\n}\n\nif (!shouldNotify) {\n  return [{ json: { email_sent: false, reason: 'disabled_for_category', shouldNotify } }];\n}\n\nconst subjects = {\n  STRONG_MATCH: '🟢 Strong Match — ' + job.title + ' — ' + ctx.candidate_name,\n  MAYBE: '🟡 Review Needed — ' + job.title + ' — ' + ctx.candidate_name,\n  REJECT: '🔴 Low Match — ' + job.title + ' — ' + ctx.candidate_name,\n};\n\nconst dashboardUrl = ($env.DASHBOARD_URL || 'http://localhost:3000') + '/candidates/' + analysisId;\nconst strengths = (ai.strengths || []).slice(0, 3).map(s => '<li>' + s + '</li>').join('');\nconst gaps = (ai.gaps || []).slice(0, 3).map(g => '<li>' + g + '</li>').join('');\n\nconst html = [\n  '<h2>New AI Resume Screening Result</h2>',\n  '<p><strong>AI recommendation — Human review required</strong></p>',\n  '<p><strong>Candidate:</strong> ' + ctx.candidate_name + '</p>',\n  '<p><strong>Job:</strong> ' + job.title + '</p>',\n  '<p><strong>Match Score:</strong> ' + score.match_score + '/100</p>',\n  '<p><strong>Recommendation:</strong> ' + rec + '</p>',\n  '<h3>Top Strengths</h3><ul>' + strengths + '</ul>',\n  '<h3>Main Gaps</h3><ul>' + gaps + '</ul>',\n  '<p><a href=\"' + dashboardUrl + '\">View in Recruiter Dashboard</a></p>',\n].join('');\n\nreturn [{\n  json: {\n    shouldNotify: true,\n    email_sent: true,\n    to: settings.recruiter_email,\n    subject: subjects[rec] || ('Resume Screening — ' + job.title),\n    html,\n    recommendation: rec,\n    analysis_id: analysisId,\n  },\n}];"
+      },
+      "id": "4ccc6346-9be4-4ead-9bde-61baa8d7a6bb",
+      "name": "Build Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5940,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "756d54b1-8327-4518-99dc-97c56f5bd56f",
+              "leftValue": "={{ $json.shouldNotify }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "77a5d35d-1ccc-4f32-9ddd-6785db31828f",
+      "name": "Should Send Email?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        6160,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $env.SMTP_FROM_EMAIL || \"noreply@example.com\" }}",
+        "toEmail": "={{ $json.to }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "html",
+        "html": "={{ $json.html }}",
+        "options": {}
+      },
+      "id": "da827dd6-4394-421b-9e94-acfb0d538249",
+      "name": "Send Recruiter Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        6380,
+        200
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "",
+          "name": "SMTP Recruiter"
+        }
+      },
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO screening_events (candidate_id, job_id, analysis_id, event_type, severity, message, metadata)\nVALUES ($1::uuid, $2::uuid, $3::uuid, $4::screening_event_type, 'INFO', $5, $6::jsonb);",
+        "options": {
+          "queryReplacement": "={{ [\n  $('Find or Create Candidate').item.json.id,\n  $('Enrich Context').item.json.job_id,\n  $('Insert Analysis').item.json.id,\n  $('Send Recruiter Email').item.json.error ? 'EMAIL_NOTIFICATION_FAILED' : 'EMAIL_NOTIFICATION_SENT',\n  $('Send Recruiter Email').item.json.error ? 'Email notification failed' : 'Recruiter notification sent',\n  JSON.stringify({ recommendation: $('Calculate Score').item.json.recommendation })\n] }}"
+        }
+      },
+      "id": "9a5c322b-6a72-4360-9c63-df9855d325a1",
+      "name": "Log Email Event",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        6600,
+        300
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "Supabase Postgres"
+        }
+      },
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ success: true, message: 'Resume received successfully', candidate_id: $('Find or Create Candidate').item.json.id, analysis_id: $('Insert Analysis').item.json.id, match_score: $('Calculate Score').item.json.match_score, recommendation: $('Calculate Score').item.json.recommendation, analysis_status: 'COMPLETED' }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "409a43bf-2900-4105-a307-4861cd11587f",
+      "name": "Success Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        6820,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst code = item.error_code || 'INTERNAL_ERROR';\nconst statusMap = {\n  VALIDATION_FAILED: 400,\n  INVALID_FILE_TYPE: 400,\n  FILE_TOO_LARGE: 400,\n  MISSING_PDF: 400,\n  JOB_NOT_FOUND: 404,\n  DUPLICATE_SUBMISSION: 409,\n  PDF_EXTRACTION_FAILED: 422,\n  EMPTY_PDF: 422,\n  AI_ANALYSIS_FAILED: 500,\n  AI_VALIDATION_FAILED: 500,\n  DATABASE_ERROR: 500,\n};\nconst http_status = item.http_status || statusMap[code] || 500;\nlet message = item.message;\nif (!message && item.errors) {\n  message = item.errors.map(e => e.message).join('; ');\n}\nif (!message) message = 'An error occurred processing the resume submission.';\n\nreturn [{\n  json: {\n    success: false,\n    error: code,\n    message,\n    details: item.errors || undefined,\n    candidate_id: item.candidate_id || item.existing_candidate_id || null,\n    analysis_id: item.analysis_id || item.existing_analysis_id || null,\n    http_status,\n    event_type: item.event_type || code,\n    severity: 'ERROR',\n    metadata: item,\n  },\n}];"
+      },
+      "id": "2896ebc0-e722-45c1-93cc-a0863092bff6",
+      "name": "Format Error Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        700
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO screening_events (candidate_id, job_id, event_type, severity, message, metadata)\nVALUES ($1::uuid, $2::uuid, $3::screening_event_type, 'ERROR', $4, $5::jsonb);",
+        "options": {
+          "queryReplacement": "={{ [\n  $json.candidate_id || null,\n  $json.job_id || $('Enrich Context').first()?.json?.job_id || null,\n  $json.event_type || 'VALIDATION_ERROR',\n  $json.message,\n  JSON.stringify($json.metadata || $json)\n] }}"
+        }
+      },
+      "id": "3e0960d6-f1b1-4f49-8cf7-01ce21906a55",
+      "name": "Log Error Event",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1980,
+        700
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "Supabase Postgres"
+        }
+      },
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ success: false, error: $json.error, message: $json.message, details: $json.details, candidate_id: $json.candidate_id, analysis_id: $json.analysis_id }) }}",
+        "options": {
+          "responseCode": "={{ $json.http_status }}"
+        }
+      },
+      "id": "a0452781-2f4e-4b80-a807-debb282a3b91",
+      "name": "Error Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2200,
+        700
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Resume Screening Webhook\nPOST multipart/form-data\nFields: candidate_name, candidate_email, job_id, cv (PDF)\n\nAI provides recommendation only — human review required.",
+        "height": 200,
+        "width": 360
+      },
+      "id": "fc379b26-4bbc-4a00-a47c-fdef21d983ff",
+      "name": "Sticky Note — Entry",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -200,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## AI Extraction Only\nLLM extracts facts from resume.\nScoring is deterministic in Calculate Score node.\nConfigure OPENAI via credential + LLM_MODEL env var.",
+        "height": 160,
+        "width": 320
+      },
+      "id": "0564e9d4-9379-4adb-867e-ec0cd041f51f",
+      "name": "Sticky Note — AI",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2860,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## OCR Extension Point\nIf extracted text < 100 chars, add OCR branch here before Normalize (Tesseract / Google Vision).",
+        "height": 140,
+        "width": 300
+      },
+      "id": "f2223869-9840-44e6-917a-642cc07e65b6",
+      "name": "Sticky Note — OCR",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2420,
+        80
+      ]
+    }
+  ],
+  "connections": {
+    "Receive Resume Submission": {
+      "main": [
+        [
+          {
+            "node": "Validate Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Input": {
+      "main": [
+        [
+          {
+            "node": "Validation Passed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validation Passed?": {
+      "main": [
+        [
+          {
+            "node": "Enrich Context",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Validation Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Validation Error": {
+      "main": [
+        [
+          {
+            "node": "Format Error Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enrich Context": {
+      "main": [
+        [
+          {
+            "node": "Hash Resume File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hash Resume File": {
+      "main": [
+        [
+          {
+            "node": "Check Duplicate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Duplicate": {
+      "main": [
+        [
+          {
+            "node": "Is Duplicate?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Duplicate?": {
+      "main": [
+        [
+          {
+            "node": "Get Job Description",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Duplicate Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Duplicate Error": {
+      "main": [
+        [
+          {
+            "node": "Format Error Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Job Description": {
+      "main": [
+        [
+          {
+            "node": "Merge Job Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Job Context": {
+      "main": [
+        [
+          {
+            "node": "Job Found?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Job Found?": {
+      "main": [
+        [
+          {
+            "node": "Extract PDF Text",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Job Not Found Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Job Not Found Error": {
+      "main": [
+        [
+          {
+            "node": "Format Error Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract PDF Text": {
+      "main": [
+        [
+          {
+            "node": "Normalize Resume Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Resume Text": {
+      "main": [
+        [
+          {
+            "node": "Extraction Success?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extraction Success?": {
+      "main": [
+        [
+          {
+            "node": "Prepare AI Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format PDF Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format PDF Error": {
+      "main": [
+        [
+          {
+            "node": "Format Error Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare AI Prompt": {
+      "main": [
+        [
+          {
+            "node": "AI Resume Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Resume Analysis": {
+      "main": [
+        [
+          {
+            "node": "Parse AI Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse AI Response": {
+      "main": [
+        [
+          {
+            "node": "AI Output Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Output Valid?": {
+      "main": [
+        [
+          {
+            "node": "Load Scoring Config",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format AI Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format AI Error": {
+      "main": [
+        [
+          {
+            "node": "Format Error Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Scoring Config": {
+      "main": [
+        [
+          {
+            "node": "Calculate Score",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate Score": {
+      "main": [
+        [
+          {
+            "node": "Find or Create Candidate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find or Create Candidate": {
+      "main": [
+        [
+          {
+            "node": "Attach PDF Binary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Attach PDF Binary": {
+      "main": [
+        [
+          {
+            "node": "Upload PDF to Storage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload PDF to Storage": {
+      "main": [
+        [
+          {
+            "node": "Set Storage Path",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Storage Path": {
+      "main": [
+        [
+          {
+            "node": "Insert Resume",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert Resume": {
+      "main": [
+        [
+          {
+            "node": "Insert Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert Analysis": {
+      "main": [
+        [
+          {
+            "node": "Insert Score",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert Score": {
+      "main": [
+        [
+          {
+            "node": "Log Event Completed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Event Completed": {
+      "main": [
+        [
+          {
+            "node": "Load Notification Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Notification Settings": {
+      "main": [
+        [
+          {
+            "node": "Build Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Email": {
+      "main": [
+        [
+          {
+            "node": "Should Send Email?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Should Send Email?": {
+      "main": [
+        [
+          {
+            "node": "Send Recruiter Email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Success Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Recruiter Email": {
+      "main": [
+        [
+          {
+            "node": "Log Email Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Email Event": {
+      "main": [
+        [
+          {
+            "node": "Success Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Error Response": {
+      "main": [
+        [
+          {
+            "node": "Log Error Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Error Event": {
+      "main": [
+        [
+          {
+            "node": "Error Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": ""
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "name": "resume-screening"
+    },
+    {
+      "name": "ai"
+    },
+    {
+      "name": "portfolio"
+    }
+  ],
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": ""
+  }
+}
